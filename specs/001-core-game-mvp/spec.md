@@ -2,7 +2,8 @@
 
 **Feature Branch**: `001-core-game-mvp`
 **Created**: 2026-02-06
-**Status**: Draft
+**Updated**: 2026-02-06
+**Status**: Production-Ready (Enhanced)
 **Input**: User description: "Create the minimum viable Impostor Who? game playable with friends on local network"
 
 ## User Scenarios & Testing *(mandatory)*
@@ -63,32 +64,75 @@ As a player, I want to give clues, vote for the impostor, and see the results so
 
 2. **Given** the game has started and I AM the impostor, **When** I view my screen, **Then** I see a clear indication that I am the impostor (e.g., "You are the IMPOSTOR!") with no secret word.
 
-3. **Given** it is my turn in the clue round, **When** I type a clue and submit, **Then** all players see my clue appear in real-time and the turn advances to the next player.
+3. **Given** the game has started and I AM the impostor and I am first in turn order, **When** I view my screen during my turn, **Then** I see a helper clue related to the secret word to assist me in giving a believable clue.
 
-4. **Given** it is NOT my turn, **When** I try to submit a clue, **Then** I cannot submit (input is disabled or hidden).
+4. **Given** it is my turn in the clue round, **When** I type a clue and submit, **Then** all players see my clue appear in real-time and the turn advances to the next player.
 
-5. **Given** all players have given clues, **When** the clue round ends, **Then** all players automatically transition to the voting phase.
+5. **Given** it is NOT my turn, **When** I try to submit a clue, **Then** I cannot submit (input is disabled or hidden).
 
-6. **Given** I am in the voting phase, **When** I tap on another player's name, **Then** my vote is registered and I see confirmation that I have voted.
+6. **Given** I am NOT the impostor, **When** I try to submit a clue containing the secret word, **Then** I see an error message preventing submission.
 
-7. **Given** I am in the voting phase, **When** I try to vote for myself, **Then** my own name is not selectable.
+7. **Given** I try to submit a clue that duplicates or contains words from previous clues, **When** I submit, **Then** I see an error message indicating which word conflicts.
 
-8. **Given** all players have voted OR the host force-ends voting after 60 seconds, **When** voting ends, **Then** all players see the reveal screen.
+8. **Given** all players have given clues, **When** the clue round ends, **Then** all players automatically transition to the voting phase.
 
-9. **Given** I am on the reveal screen, **When** results are shown, **Then** I see: vote tallies per player, who the impostor was, the secret word, and whether the impostor was caught or won.
+9. **Given** I am in the voting phase, **When** I tap on another player's name, **Then** my vote is registered and I see confirmation that I have voted.
 
-10. **Given** I am on the reveal screen, **When** I click "Play Again", **Then** all players return to the lobby with the same players ready for another round.
+10. **Given** I am in the voting phase, **When** I try to vote for myself, **Then** my own name is not selectable.
+
+11. **Given** all players have voted OR the host force-ends voting after 60 seconds, **When** voting ends, **Then** all players see the reveal screen.
+
+12. **Given** I am on the reveal screen, **When** results are shown, **Then** I see: vote tallies per player, who the impostor was, the secret word, and whether the impostor was caught or won.
+
+13. **Given** I am on the reveal screen, **When** I click "Play Again", **Then** all players return to the lobby with the same players ready for another round.
+
+---
+
+### User Story 4 - Reconnection and Persistence (Priority: P4)
+
+As a player, I want to rejoin a game if I disconnect so that temporary network issues or accidental browser closes don't ruin the game for everyone.
+
+**Why this priority**: Enhances reliability and user experience by allowing recovery from common disruptions.
+
+**Independent Test**: Can be tested by disconnecting a player mid-game and verifying they can rejoin with full state restored.
+
+**Acceptance Scenarios**:
+
+1. **Given** I am in a game and close my browser, **When** I reopen the site, **Then** I see a "Rejoin Game?" dialog with my previous game code and player name.
+
+2. **Given** I see the rejoin dialog, **When** I click "Rejoin", **Then** I am reconnected to the game with my word/impostor status, clues, and votes preserved.
+
+3. **Given** I disconnect during the game, **When** I am offline for less than 30 seconds, **Then** other players see me as "disconnected" but my slot is preserved.
+
+4. **Given** I disconnect during the game, **When** I am offline for more than 30 seconds, **Then** I am permanently removed from the game and other players are notified.
+
+5. **Given** I disconnect when it's my turn to give a clue, **When** I am offline for more than 30 seconds, **Then** my turn is automatically skipped and the next player's turn begins.
+
+6. **Given** I am the host and disconnect, **When** I am offline for less than 30 seconds, **Then** players see a warning that I have 30 seconds to rejoin.
+
+7. **Given** I am the host and disconnect, **When** I am offline for more than 30 seconds, **Then** the game ends for all players.
+
+8. **Given** multiple players disconnect, **When** fewer than 3 players remain connected, **Then** the game ends automatically.
 
 ---
 
 ### Edge Cases
 
-- **Disconnection during game**: If a player disconnects mid-game, their turn is skipped and they cannot vote. The game continues with remaining players.
-- **Host disconnection**: If the host disconnects, the game ends for all players with a message indicating the host left.
-- **Tie votes**: If multiple players tie for most votes, the impostor wins (no elimination occurs).
-- **Impostor correctly identified**: Standard majority rules apply—if the impostor gets the most votes, non-impostors win.
-- **Empty clue submission**: Players cannot submit an empty clue; the submit button remains disabled until text is entered.
-- **Multi-word clues**: Players may enter single or multiple words as clues; all input is accepted as-is.
+- **Player disconnection (< 30s)**: Player marked as "offline" (grayed out), slot preserved, can rejoin anytime with full state restored
+- **Player disconnection (> 30s)**: Player permanently removed from game, other players notified
+- **Disconnection during player's turn**: Game waits 30 seconds, then auto-skips turn with "(disconnected)" clue
+- **Host disconnection (< 30s)**: Players see warning message, host can rejoin, game continues
+- **Host disconnection (> 30s)**: Game ends for all players after timeout
+- **Insufficient players**: If < 3 connected players remain after disconnections, game ends automatically
+- **Reconnection mid-game**: Player reconnects via device ID, sees full game state (word, impostor status, all clues, vote status)
+- **Tie votes**: If multiple players tie for most votes, the impostor wins (no elimination occurs)
+- **Impostor correctly identified**: Standard majority rules apply—if the impostor gets the most votes, non-impostors win
+- **Empty clue submission**: Players cannot submit an empty clue; the submit button remains disabled until text is entered
+- **Multi-word clues**: Players may enter single or multiple words as clues; all input is accepted as-is
+- **Duplicate clues**: Players cannot reuse words from previous clues; system validates word-level and substring overlaps
+- **Secret word in clue**: Non-impostors cannot use the secret word or its parts in their clues; impostor CAN (obvious tell)
+- **Helper clue reuse**: First-turn impostor cannot reuse their helper clue or its parts in their own clue
+- **First-turn impostor advantage**: If impostor is randomly first in turn order, they receive a one-time helper clue for balance
 
 ## Requirements *(mandatory)*
 
@@ -139,14 +183,46 @@ As a player, I want to give clues, vote for the impostor, and see the results so
 - **FR-030**: System MUST include at least two word categories (Food, Animals)
 - **FR-031**: Food category MUST include: pizza, burger, sushi, pasta, taco, salad, steak, soup, sandwich, noodles
 - **FR-032**: Animals category MUST include: dog, cat, elephant, tiger, penguin, dolphin, eagle, snake, rabbit, bear
+- **FR-033**: Each word MUST have associated helper clues for first-turn impostor assistance
+
+**Reconnection & Persistence**
+- **FR-034**: System MUST assign each device a unique identifier stored in browser storage
+- **FR-035**: System MUST persist all game state to database in real-time
+- **FR-036**: System MUST allow players to rejoin via device ID at any game phase
+- **FR-037**: System MUST restore full game state on reconnection (word, impostor status, clues, votes, results)
+- **FR-038**: System MUST display reconnection dialog when returning to site with active session
+- **FR-039**: System MUST mark disconnected players as "offline" without removing them for 30 seconds
+- **FR-040**: System MUST permanently remove players disconnected for more than 30 seconds
+- **FR-041**: System MUST automatically skip turns of disconnected players after 30 second timeout
+- **FR-042**: System MUST end game if fewer than 3 connected players remain
+- **FR-043**: System MUST allow host to reconnect within 30 seconds
+- **FR-044**: System MUST end game if host fails to reconnect within 30 seconds
+
+**Helper Clues**
+- **FR-045**: System MUST detect if impostor is first in randomized turn order
+- **FR-046**: System MUST provide a helper clue to first-turn impostor from predefined list
+- **FR-047**: System MUST show helper clue only to impostor and only during their turn
+- **FR-048**: System MUST hide helper clue after impostor's first turn ends
+
+**Clue Validation**
+- **FR-049**: System MUST prevent non-impostors from using the secret word in their clues
+- **FR-050**: System MUST prevent non-impostors from using words containing or contained by the secret word
+- **FR-051**: System MUST allow impostors to use the secret word in their clues
+- **FR-052**: System MUST prevent players from submitting exact duplicate clues
+- **FR-053**: System MUST prevent players from using words that appeared in previous clues
+- **FR-054**: System MUST prevent players from using words that overlap with previous clue words
+- **FR-055**: System MUST prevent impostor from using their helper clue in their own clue submission
+- **FR-056**: System MUST display specific error messages indicating which word or rule was violated
 
 ### Key Entities
 
-- **Game Session**: Represents an active game; has a unique code, list of players, current phase, secret word, and impostor assignment
-- **Player**: A participant in the game; identified by name and IP; has a role (host/player) and impostor status
-- **Clue**: A text hint given by a player during their turn; associated with the player who gave it
+- **Game Session**: Represents an active game; has a unique code, list of players, current phase, secret word, impostor assignment, helper clue (if applicable), and disconnection tracking
+- **Player**: A participant in the game; identified by name, IP, and device ID; has a role (host/player), impostor status, and connection status
+- **Device**: A unique identifier (UUID) stored in browser localStorage for reconnection purposes
+- **Clue**: A text hint given by a player during their turn; associated with the player who gave it; validated for uniqueness
 - **Vote**: A player's selection of who they believe is the impostor; hidden until reveal
-- **Word Category**: A collection of words from which the secret word is randomly selected
+- **Word Category**: A collection of words with associated helper clues for first-turn impostor assistance
+- **Disconnection Timer**: Tracks when players disconnect; triggers removal after 30 seconds
 
 ## Success Criteria *(mandatory)*
 
@@ -161,19 +237,34 @@ As a player, I want to give clues, vote for the impostor, and see the results so
 - **SC-007**: The game supports at least 8 simultaneous players without noticeable lag
 - **SC-008**: Host can create a game and see the shareable URL within 5 seconds
 - **SC-009**: 90% of users can successfully complete their first game without confusion or errors
+- **SC-010**: Disconnected players can rejoin within 30 seconds without losing progress
+- **SC-011**: Players receive clear error messages when submitting invalid clues (duplicates or secret word)
+- **SC-012**: First-turn impostor can give a believable clue using the helper clue within 30 seconds
+- **SC-013**: Game automatically recovers when players disconnect and reconnect during any phase
 
 ## Clarifications
 
-### Session 2026-02-06
+### Session 2026-02-06 (Initial)
 
 - Q: How should multi-word clue submissions be handled? → A: Accept entire input as-is (allow multi-word clues)
 - Q: How should tie votes be resolved? → A: Impostor wins on any tie (no elimination)
+
+### Session 2026-02-06 (Post-Implementation Enhancements)
+
+- Q: How should reconnection work? → A: Device-based UUID with full state restoration and 30s grace period
+- Q: Should first-turn impostor get help? → A: Yes, provide helper clue from predefined list
+- Q: How strict should clue validation be? → A: Prevent duplicates, word overlaps, and secret word usage (non-impostors)
+- Q: What happens to disconnected players? → A: 30s timeout, then permanent removal; game ends if < 3 players
 
 ## Assumptions
 
 - Players are on the same local network (LAN) as the host
 - Players have modern web browsers (Chrome, Safari, Firefox, Edge from 2020+)
-- No persistent accounts or authentication required—sessions are ephemeral
+- No persistent accounts or authentication required—device ID used for reconnection only
+- Sessions are persisted to SQLite database for reconnection support
 - One clue round per game (all players give one clue each before voting)
 - Simple majority determines the vote winner; ties favor the impostor (impostor wins)
 - Word category is randomly selected by the system (not chosen by host) for MVP
+- Disconnection timeout is 30 seconds (not configurable)
+- Background cleanup runs every 5 seconds
+- Helper clues are predefined (5 per word, randomly selected if impostor is first)

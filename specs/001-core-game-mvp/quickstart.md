@@ -8,7 +8,23 @@ Get the game running on your local network in under 5 minutes.
 - Node.js 18+ installed
 - Devices on the same local network (WiFi or LAN)
 
-## 1. Start the Backend
+## Quick Start (Recommended)
+
+From the repository root:
+
+```powershell
+# Start both servers
+.\start-servers.ps1
+
+# When done playing
+.\stop-servers.ps1
+```
+
+Both scripts are in the repository root.
+
+## Manual Start
+
+### 1. Start the Backend
 
 ```bash
 # Navigate to backend directory
@@ -27,10 +43,10 @@ source venv/bin/activate
 pip install fastapi uvicorn websockets pydantic
 
 # Start the server
-uvicorn main:app --host 0.0.0.0 --port 8000
+python main.py
 ```
 
-The server will display your local IP address (e.g., `192.168.1.100`).
+The server will display your local IP address (e.g., `192.168.1.100`) and run on port 8080.
 
 ## 2. Start the Frontend
 
@@ -103,12 +119,27 @@ export default defineConfig({
 - Use phone + laptop on same WiFi
 - Use browser incognito windows for different "players"
 
+## Reconnection Support
+
+If you disconnect (close browser, network issue, etc.), the game automatically detects your device and offers to reconnect when you return.
+
+**How it works**:
+- Device ID stored in browser localStorage
+- Rejoin at any game phase (lobby, clues, voting, reveal)
+- Your role and progress are preserved
+
+**To test**:
+1. Join a game on your phone
+2. Close the browser tab mid-game
+3. Reopen the site
+4. Click "Rejoin" when prompted
+
 ## Troubleshooting
 
 ### "Connection refused" on other devices
 
 - Ensure backend is running with `--host 0.0.0.0`
-- Check firewall allows port 8000
+- Check firewall allows port 8080
 - Verify devices are on same network
 
 ### WebSocket disconnects
