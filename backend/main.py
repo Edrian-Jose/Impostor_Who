@@ -52,7 +52,7 @@ async def create_game(request: CreateGameRequest, req: Request):
     return CreateGameResponse(
         game_code=game.code,
         host_name=game.host_name,
-        join_url=f"http://{server_ip}:8080/join/{game.code}"
+        join_url=f"http://{server_ip}:3000/join/{game.code}"
     )
 
 
@@ -885,5 +885,5 @@ if __name__ == "__main__":
     host_ip = game_module.get_host_ip()
     print(f"\nImpostor Who? Server starting...")
     print(f"Local IP: {host_ip}")
-    print(f"Players can join at: http://{host_ip}:8080\n")
-    uvicorn.run(app, host="0.0.0.0", port=8080)
+    print(f"Players can join at: http://{host_ip}:3000\n")
+    uvicorn.run(app, host="0.0.0.0", port=3000)

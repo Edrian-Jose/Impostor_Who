@@ -1,5 +1,5 @@
 # Start Impostor Who? servers
-# Starts both backend (port 8080) and frontend (port 5173)
+# Starts both backend (port 3000) and frontend (port 3001)
 
 Write-Host "Starting Impostor Who? servers..." -ForegroundColor Cyan
 Write-Host ""
@@ -22,13 +22,13 @@ if (-not (Test-Path "$repoRoot\frontend\node_modules")) {
 }
 
 # Start backend in new window
-Write-Host "Starting backend server on port 8080..." -ForegroundColor Green
+Write-Host "Starting backend server on port 3000..." -ForegroundColor Green
 Start-Process powershell -ArgumentList "-NoExit", "-Command", "cd '$repoRoot\backend'; python main.py"
 
 Start-Sleep -Seconds 3
 
 # Start frontend in new window
-Write-Host "Starting frontend server on port 5173..." -ForegroundColor Green
+Write-Host "Starting frontend server on port 3001..." -ForegroundColor Green
 Start-Process powershell -ArgumentList "-NoExit", "-Command", "cd '$repoRoot\frontend'; npm run dev"
 
 Start-Sleep -Seconds 3
@@ -39,8 +39,8 @@ Write-Host "================================================" -ForegroundColor C
 Write-Host "  Impostor Who? Servers Started!" -ForegroundColor Green
 Write-Host "================================================" -ForegroundColor Cyan
 Write-Host ""
-Write-Host "Backend:  http://localhost:8080" -ForegroundColor Yellow
-Write-Host "Frontend: http://localhost:5173" -ForegroundColor Yellow
+Write-Host "Backend:  http://localhost:3000" -ForegroundColor Yellow
+Write-Host "Frontend: http://localhost:3001" -ForegroundColor Yellow
 Write-Host ""
 
 # Get local IP
@@ -49,11 +49,11 @@ try {
     if ($adapter) {
         $localIP = (Get-NetIPAddress -InterfaceIndex $adapter.ifIndex -AddressFamily IPv4 | Where-Object {$_.IPAddress -like "192.168.*" -or $_.IPAddress -like "10.*"}).IPAddress
         if ($localIP) {
-            Write-Host "Share with friends: http://$localIP:5173" -ForegroundColor Cyan
+            Write-Host "Share with friends: http://$localIP:3001" -ForegroundColor Cyan
         }
     }
 } catch {
-    Write-Host "Share with friends: http://[YOUR_LOCAL_IP]:5173" -ForegroundColor Cyan
+    Write-Host "Share with friends: http://[YOUR_LOCAL_IP]:3001" -ForegroundColor Cyan
 }
 
 Write-Host ""
