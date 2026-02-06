@@ -32,12 +32,21 @@ start_servers() {
         cd "$REPO_ROOT"
     fi
 
-    # Start backend in background
+    # Check if virtual environment exists
+    if [ ! -d "$REPO_ROOT/.venv" ]; then
+        echo -e "${RED}ERROR: Virtual environment not found.${NC}"
+        echo -e "${YELLOW}Please run ./setup.sh first to create the virtual environment.${NC}"
+        exit 1
+    fi
+
+    # Start backend in background (using virtual environment)
     echo -e "${GREEN}Starting backend server on port 3000...${NC}"
     cd "$REPO_ROOT/backend"
+    source "$REPO_ROOT/.venv/bin/activate"
     python main.py > backend.log 2>&1 &
     BACKEND_PID=$!
     echo $BACKEND_PID > "$REPO_ROOT/.backend.pid"
+    deactivate
     cd "$REPO_ROOT"
 
     sleep 3
