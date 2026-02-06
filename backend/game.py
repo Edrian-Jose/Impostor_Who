@@ -1,5 +1,73 @@
 """Game logic for Impostor Who? - create, join, start, clue, vote, reveal."""
 
+"""
+MULTI-ROUND GAME STATE TRANSITIONS
+===================================
+
+Feature: 002-game-enhancements (User Story 1 - Game Settings)
+
+OVERVIEW:
+Games can now have 1, 2, or 3 clue rounds configured by the host in game settings.
+The same secret word and impostor persist across all rounds within a single game.
+
+STATE FLOW (MULTI-ROUND):
+
+1. LOBBY → PLAYING (Round 1)
+   - Host configures settings.clue_rounds (1, 2, or 3)
+   - Game starts with current_round = 1, total_rounds = settings.clue_rounds
+   - Same impostor and secret word for entire game
+
+2. PLAYING (Round N) - Clue Phase
+   - All players give clues in turn order
+   - Clue validation checks against ALL previous rounds (not just current)
+   - When all players have given clues for current round:
+     a. If current_round < total_rounds:
+        → Increment current_round
+        → Reset turn_order (same order, new round)
+        → Return to PLAYING (clue phase for next round)
+     b. If current_round == total_rounds:
+        → Proceed to VOTING phase
+
+3. VOTING
+   - Players vote based on ALL clues from ALL rounds
+   - Clue history displays all rounds with round headers (Round 1, Round 2, Round 3)
+
+4. REVEAL → LOBBY (Play Again) or END
+
+KEY IMPLEMENTATION POINTS:
+- GameSession.settings.clue_rounds: Total rounds configured (1-3)
+- GameSession.current_round: Current round number (1 to total_rounds)
+- GameSession.total_rounds: Copy of settings.clue_rounds for convenience
+- Clue validation: Must check against clues from ALL rounds, not just current
+- Clue storage: All clues stored with round_number field for display
+- State reset: On "Play Again", current_round resets to 1, clues clear
+
+EXAMPLE FLOW (3 rounds, 4 players):
+LOBBY → PLAYING (R1: 4 clues) → PLAYING (R2: 4 clues) → PLAYING (R3: 4 clues) → VOTING (12 total clues) → REVEAL
+
+STATE TRANSITION FUNCTION:
+def advance_turn_or_round(game):
+    game.current_turn_index += 1
+
+    if game.all_clues_submitted_for_current_round():
+        if game.current_round < game.total_rounds:
+            # More rounds to go
+            game.current_round += 1
+            game.current_turn_index = 0  # Reset for next round
+            # Stay in PLAYING phase
+        else:
+            # All rounds complete
+            game.phase = GamePhase.VOTING
+
+EDGE CASES:
+- Single-round game (total_rounds=1): Works as before, no changes to existing behavior
+- Player disconnect mid-round: Reconnection restores current_round state
+- "Play Again": Resets current_round to 1, clears all clues, keeps same players
+- Settings change: Only allowed in LOBBY phase, not between rounds
+
+See data-model.md for entity definitions and field specifications.
+"""
+
 import random
 import string
 import socket
@@ -193,9 +261,23 @@ def start_game(code: str) -> tuple[bool, str]:
     impostor.is_impostor = True
     game.impostor_name = impostor.name
 
-    # Select secret word
-    _, word = get_random_word()
+    # Select secret word using category settings (Feature: 002-game-enhancements, US1)
+    if game.settings:
+        print(f"[DEBUG] Using settings - Category: {game.settings.category}, Rounds: {game.settings.clue_rounds}")
+        _, word = get_random_word(game.settings.category, game.settings.custom_words)
+        print(f"[DEBUG] Selected word: {word}")
+    else:
+        # Fallback for games without settings (backward compatibility)
+        print(f"[DEBUG] No settings found, using random word")
+        _, word = get_random_word()
     game.secret_word = word
+
+    # Initialize round tracking (Feature: 002-game-enhancements, US1)
+    game.current_round = 1
+    if game.settings:
+        game.total_rounds = game.settings.clue_rounds
+    else:
+        game.total_rounds = 1
 
     # Randomize turn order
     player_names = [p.name for p in game.players]
@@ -204,8 +286,12 @@ def start_game(code: str) -> tuple[bool, str]:
     game.current_turn_index = 0
 
     # Check if impostor goes first - if so, give them a helper clue
+    # Custom words don't have helper clues
     if game.turn_order[0] == game.impostor_name:
-        game.helper_clue = get_helper_clue(word)
+        if game.settings and game.settings.category == "Custom":
+            game.helper_clue = None  # No helper clues for custom words
+        else:
+            game.helper_clue = get_helper_clue(word)
     else:
         game.helper_clue = None
 
@@ -332,15 +418,25 @@ def submit_clue(code: str, player_name: str, clue_text: str) -> tuple[bool, str]
                 return False, f"Your clue contains part of the secret word!"
 
     # Add clue
-    clue = Clue(player_name=player_name, text=clue_text.strip())
+    # T092: Record current_round with each clue (Feature: 002-game-enhancements, US4)
+    clue = Clue(player_name=player_name, text=clue_text.strip(), round_number=game.current_round)
     game.clues.append(clue)
 
     # Advance turn
     game.current_turn_index += 1
 
-    # Check if all clues submitted
+    # Check if all clues submitted for current round (Feature: 002-game-enhancements, US1)
     if game.all_clues_submitted():
-        game.phase = GamePhase.VOTING
+        # All players have given clues for current round
+        if game.current_round < game.total_rounds:
+            # More rounds to go - advance to next round
+            game.current_round += 1
+            game.current_turn_index = 0  # Reset turn order for next round
+            # Stay in CLUES phase (GamePhase.PLAYING/CLUES)
+            # Note: Phase remains CLUES, frontend will see current_round increment
+        else:
+            # All rounds complete - proceed to voting
+            game.phase = GamePhase.VOTING
 
     # Persist to database
     db.save_game(game)
@@ -470,10 +566,14 @@ def play_again(code: str, player_name: str) -> tuple[bool, str]:
     game.phase = GamePhase.LOBBY
     game.secret_word = None
     game.impostor_name = None
+    game.helper_clue = None
     game.turn_order = []
     game.current_turn_index = 0
     game.clues = []
     game.votes = {}
+    # Feature: 002-game-enhancements, US1 - Reset rounds
+    game.current_round = 1
+    # Note: total_rounds and settings are preserved (host can change settings in lobby)
 
     # Reset impostor status for all players
     for p in game.players:

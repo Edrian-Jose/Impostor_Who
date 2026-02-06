@@ -33,6 +33,14 @@
       <v-card class="pa-6 mb-4">
         <h2 class="text-xl font-bold mb-4 text-center">Clue Round</h2>
 
+        <!-- T061, T062: Clue Timer (shown to all players) -->
+        <ClueTimer
+          v-if="timer.isActive"
+          :remaining="timer.remaining"
+          :is-active="timer.isActive"
+          class="mb-4"
+        />
+
         <!-- Turn Indicator -->
         <v-alert
           :type="gameStore.isMyTurn ? 'success' : 'info'"
@@ -110,27 +118,41 @@
       <v-card class="pa-6 mb-4">
         <h2 class="text-xl font-bold mb-4 text-center">Vote for the Impostor!</h2>
 
-        <!-- Clues Review -->
-        <ClueDisplay :clues="gameStore.clues" class="mb-4" />
+        <!-- T099, T100: Clue History (replaces ClueDisplay) -->
+        <ClueHistory
+          :clues="gameStore.clues"
+          :totalRounds="gameStore.totalRounds || 1"
+          class="mb-4"
+        />
 
         <!-- Voting Panel -->
         <VotingPanel
           :players="gameStore.players"
           :current-player-name="gameStore.playerName"
           :has-voted="gameStore.hasVoted"
+          :voters="voters"
           @vote="castVote"
         />
 
-        <!-- Vote Progress -->
+        <!-- Vote Timer (if enabled) - Feature: 002-game-enhancements, T077 -->
+        <ClueTimer
+          v-if="voteTimer.isActive"
+          :remaining="voteTimer.remaining"
+          :is-active="voteTimer.isActive"
+          class="mb-4"
+        />
+
+        <!-- T081: Vote Progress Counter with checkmarks -->
         <v-progress-linear
-          :model-value="(gameStore.votesCast / gameStore.votesNeeded) * 100"
+          :model-value="(voteProgress.votedCount / voteProgress.totalCount) * 100"
           color="primary"
           height="8"
           rounded
           class="mt-4"
         />
         <p class="text-center text-sm text-gray-600 mt-2">
-          {{ gameStore.votesCast }} / {{ gameStore.votesNeeded }} votes
+          <v-icon size="small" class="mr-1">mdi-check-circle</v-icon>
+          {{ voteProgress.votedCount }} / {{ voteProgress.totalCount }} players voted
         </p>
 
         <!-- End Voting Button (Host only) -->
@@ -156,6 +178,16 @@
         @play-again="playAgain"
         @leave="leaveGame"
       />
+
+      <!-- T085: Animated Vote Reveal at bottom (Feature: 002-game-enhancements, US3) -->
+      <VoteRevealAnimation
+        v-if="voteRevealData.voteResults"
+        :voteResults="voteRevealData.voteResults"
+        :impostorName="voteRevealData.impostorName"
+        :eliminatedPlayer="voteRevealData.eliminatedPlayer"
+        @animation-complete="onRevealComplete"
+        class="mt-4"
+      />
     </template>
 
     <!-- Fallback -->
@@ -169,23 +201,58 @@
 </template>
 
 <script setup>
-import { watch } from 'vue'
+import { watch, onMounted, onUnmounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { useGameStore } from '../stores/game'
 import { useWebSocket } from '../composables/useWebSocket'
+import { useClueTimer } from '../composables/useClueTimer'
 import ClueInput from '../components/ClueInput.vue'
 import ClueDisplay from '../components/ClueDisplay.vue'
 import VotingPanel from '../components/VotingPanel.vue'
 import RevealScreen from '../components/RevealScreen.vue'
+import ClueTimer from '../components/ClueTimer.vue'
+import ClueHistory from '../components/ClueHistory.vue'
+import VoteRevealAnimation from '../components/VoteRevealAnimation.vue'
 
 const router = useRouter()
 const gameStore = useGameStore()
-const { submitClue: wsSubmitClue, castVote: wsCastVote, endVoting: wsEndVoting, playAgain: wsPlayAgain, disconnect } = useWebSocket()
+const { submitClue: wsSubmitClue, castVote: wsCastVote, endVoting: wsEndVoting, playAgain: wsPlayAgain, disconnect, onMessage } = useWebSocket()
+
+// T054-T058: Clue timer composable
+const timer = useClueTimer()
+
+// T077: Vote timer composable (Feature: 002-game-enhancements, US3)
+const voteTimer = useClueTimer()  // Reuse same timer logic for vote phase
+
+// T081-T084: Vote progress tracking (Feature: 002-game-enhancements, US3)
+const voteProgress = ref({
+  votedCount: 0,
+  totalCount: 0,
+  voters: []
+})
+const voters = ref([])  // List of player names who have voted
+
+// T085-T086: Vote reveal animation data (Feature: 002-game-enhancements, US3)
+const voteRevealData = ref({
+  voteResults: null,
+  impostorName: null,
+  eliminatedPlayer: null
+})
 
 // Watch for phase changes
 watch(() => gameStore.phase, (newPhase) => {
   if (newPhase === 'lobby') {
     router.push(`/lobby/${gameStore.gameCode}`)
+  }
+
+  // T070: Stop clue timer when leaving clues phase
+  if (newPhase !== 'clues') {
+    timer.stopTimer()
+  }
+
+  // Stop vote timer when leaving voting phase
+  if (newPhase !== 'voting') {
+    voteTimer.stopTimer()
   }
 })
 
@@ -216,6 +283,76 @@ function endVoting() {
 
 function playAgain() {
   wsPlayAgain()
+}
+
+// T063-T066: WebSocket event handlers for timer
+onMounted(() => {
+  // T063: Handle timer_start event
+  onMessage('timer_start', (data) => {
+    console.log('[DEBUG] Timer started:', data)
+    timer.startTimer(data.duration)
+  })
+
+  // T064: Handle timer_tick event
+  onMessage('timer_tick', (data) => {
+    timer.syncTimer(data.remaining)
+  })
+
+  // T065: Handle timer_expired event
+  onMessage('timer_expired', (data) => {
+    console.log('[DEBUG] Timer expired for', data.playerName)
+    timer.stopTimer()
+  })
+
+  // T066: Handle timer_stopped event (player submitted clue early)
+  onMessage('timer_stopped', (data) => {
+    console.log('[DEBUG] Timer stopped - player submitted clue')
+    timer.stopTimer()
+  })
+
+  // T084: Handle vote_progress event (Feature: 002-game-enhancements, US3)
+  onMessage('vote_progress', (data) => {
+    console.log('[DEBUG] Vote progress:', data)
+    voteProgress.value = {
+      votedCount: data.votedCount,
+      totalCount: data.totalCount,
+      voters: data.voters || []
+    }
+    voters.value = data.voters || []
+  })
+
+  // T085: Handle vote_reveal event (Feature: 002-game-enhancements, US3)
+  onMessage('vote_reveal', (data) => {
+    console.log('[DEBUG] Vote reveal:', data)
+    voteRevealData.value = {
+      voteResults: data.voteResults,
+      impostorName: data.impostorName,
+      eliminatedPlayer: data.eliminatedPlayer
+    }
+    // Stop vote timer when reveal starts
+    voteTimer.stopTimer()
+  })
+
+  // T077: Handle vote timer start (Feature: 002-game-enhancements, US3)
+  onMessage('vote_timer_start', (data) => {
+    console.log('[DEBUG] Vote timer started:', data.duration)
+    voteTimer.startTimer(data.duration)
+  })
+
+  // Stop vote timer on game revealed
+  onMessage('game_revealed', () => {
+    voteTimer.stopTimer()
+  })
+})
+
+// Cleanup timers on unmount
+onUnmounted(() => {
+  timer.stopTimer()
+  voteTimer.stopTimer()
+})
+
+function onRevealComplete() {
+  console.log('[DEBUG] Vote reveal animation complete')
 }
 
 function leaveGame() {

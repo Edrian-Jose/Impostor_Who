@@ -1,11 +1,14 @@
 import { ref } from 'vue'
 import { useGameStore } from '../stores/game'
+import { useGameSettingsStore } from '../stores/gameSettingsStore'
 
 const socket = ref(null)
 const isConnecting = ref(false)
+const messageHandlers = ref(new Map())
 
 export function useWebSocket() {
   const gameStore = useGameStore()
+  const settingsStore = useGameSettingsStore()
 
   function connect(gameCode, playerName, deviceId) {
     return new Promise((resolve, reject) => {
@@ -65,6 +68,11 @@ export function useWebSocket() {
         gameStore.setConnection(payload.game_code, payload.player_name, payload.is_host)
         gameStore.updatePlayers(payload.players)
 
+        // T018: Load settings from connection payload
+        if (payload.settings) {
+          settingsStore.applySettingsUpdate(payload.settings)
+        }
+
         // Handle reconnection state restoration
         if (payload.is_reconnecting && payload.phase !== 'lobby') {
           gameStore.handleGameStarted({
@@ -85,6 +93,11 @@ export function useWebSocket() {
               ...payload.result
             })
           }
+        }
+
+        // Call custom handlers
+        if (messageHandlers.value.has('connected')) {
+          messageHandlers.value.get('connected').forEach(handler => handler(payload))
         }
         break
 
@@ -153,11 +166,35 @@ export function useWebSocket() {
 
       case 'error':
         gameStore.handleError(payload)
+        // Call custom error handlers
+        if (messageHandlers.value.has('error')) {
+          messageHandlers.value.get('error').forEach(handler => handler(payload))
+        }
+        break
+
+      case 'settings_updated':
+        // T017, T034: Handle settings updates from host
+        settingsStore.applySettingsUpdate(payload.settings)
+        // Call custom handlers (for toast notifications)
+        if (messageHandlers.value.has('settings_updated')) {
+          messageHandlers.value.get('settings_updated').forEach(handler => handler(payload))
+        }
         break
 
       default:
         console.warn('Unknown message type:', type)
+        // Call custom handlers for unknown types
+        if (messageHandlers.value.has(type)) {
+          messageHandlers.value.get(type).forEach(handler => handler(payload))
+        }
     }
+  }
+
+  function onMessage(messageType, handler) {
+    if (!messageHandlers.value.has(messageType)) {
+      messageHandlers.value.set(messageType, [])
+    }
+    messageHandlers.value.get(messageType).push(handler)
   }
 
   function send(type, payload = {}) {
@@ -202,6 +239,7 @@ export function useWebSocket() {
     connect,
     send,
     disconnect,
+    onMessage,
     startGame,
     submitClue,
     castVote,

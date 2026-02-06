@@ -3,7 +3,7 @@
 import sqlite3
 import json
 from typing import Optional
-from models import GameSession, Player, Clue, GamePhase
+from models import GameSession, Player, Clue, GamePhase, GameSettings
 from datetime import datetime
 
 
@@ -26,7 +26,10 @@ def init_db():
             turn_order TEXT,
             current_turn_index INTEGER DEFAULT 0,
             created_at TEXT NOT NULL,
-            updated_at TEXT NOT NULL
+            updated_at TEXT NOT NULL,
+            settings TEXT,
+            current_round INTEGER DEFAULT 1,
+            total_rounds INTEGER DEFAULT 1
         )
     """)
 
@@ -69,6 +72,47 @@ def init_db():
     conn.close()
 
 
+def migrate_database():
+    """
+    Migrate existing database to add new columns for game enhancements (Feature: 002).
+
+    Adds: settings (JSON), current_round, total_rounds to games table.
+    Safe to run multiple times (uses ALTER TABLE IF NOT EXISTS pattern).
+    """
+    conn = sqlite3.connect(DB_PATH)
+    cursor = conn.cursor()
+
+    # Check if columns already exist
+    cursor.execute("PRAGMA table_info(games)")
+    columns = {row[1] for row in cursor.fetchall()}
+
+    # Add settings column if it doesn't exist
+    if 'settings' not in columns:
+        default_settings = json.dumps(GameSettings().model_dump())
+        cursor.execute(f"""
+            ALTER TABLE games ADD COLUMN settings TEXT DEFAULT '{default_settings}'
+        """)
+        # Update existing games with default settings
+        cursor.execute("""
+            UPDATE games SET settings = ? WHERE settings IS NULL
+        """, (default_settings,))
+
+    # Add current_round column if it doesn't exist
+    if 'current_round' not in columns:
+        cursor.execute("""
+            ALTER TABLE games ADD COLUMN current_round INTEGER DEFAULT 1
+        """)
+
+    # Add total_rounds column if it doesn't exist
+    if 'total_rounds' not in columns:
+        cursor.execute("""
+            ALTER TABLE games ADD COLUMN total_rounds INTEGER DEFAULT 1
+        """)
+
+    conn.commit()
+    conn.close()
+
+
 def save_game(game: GameSession):
     """Save or update game state."""
     conn = sqlite3.connect(DB_PATH)
@@ -78,8 +122,9 @@ def save_game(game: GameSession):
     cursor.execute("""
         INSERT OR REPLACE INTO games (
             code, host_name, phase, secret_word, impostor_name, helper_clue,
-            turn_order, current_turn_index, created_at, updated_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            turn_order, current_turn_index, created_at, updated_at,
+            settings, current_round, total_rounds
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     """, (
         game.code,
         game.host_name,
@@ -90,7 +135,10 @@ def save_game(game: GameSession):
         json.dumps(game.turn_order),
         game.current_turn_index,
         game.created_at.isoformat() if game.created_at else datetime.now().isoformat(),
-        datetime.now().isoformat()
+        datetime.now().isoformat(),
+        json.dumps(game.settings.model_dump()) if game.settings else json.dumps(GameSettings().model_dump()),
+        game.current_round,
+        game.total_rounds
     ))
 
     # Clear and save players
@@ -186,6 +234,16 @@ def load_game(code: str) -> Optional[GameSession]:
 
     votes = {row[0]: row[1] for row in vote_rows}
 
+    # Parse settings (index 10), current_round (index 11), total_rounds (index 12)
+    settings = None
+    if len(game_row) > 10 and game_row[10]:
+        settings = GameSettings(**json.loads(game_row[10]))
+    else:
+        settings = GameSettings()  # Default settings for old games
+
+    current_round = game_row[11] if len(game_row) > 11 and game_row[11] else 1
+    total_rounds = game_row[12] if len(game_row) > 12 and game_row[12] else 1
+
     game = GameSession(
         code=game_row[0],
         host_name=game_row[1],
@@ -198,7 +256,10 @@ def load_game(code: str) -> Optional[GameSession]:
         players=players,
         clues=clues,
         votes=votes,
-        created_at=datetime.fromisoformat(game_row[8])
+        created_at=datetime.fromisoformat(game_row[8]),
+        settings=settings,
+        current_round=current_round,
+        total_rounds=total_rounds
     )
 
     return game

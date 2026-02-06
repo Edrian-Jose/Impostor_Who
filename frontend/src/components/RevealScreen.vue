@@ -34,37 +34,8 @@
       </p>
     </v-card>
 
-    <!-- Vote Results -->
-    <v-card class="pa-4 mb-4">
-      <h3 class="font-bold mb-3">Vote Results</h3>
-      <div class="space-y-2">
-        <div
-          v-for="(count, name) in sortedVotes"
-          :key="name"
-          class="flex justify-between items-center p-2 rounded"
-          :class="{
-            'bg-red-100': name === result.impostorName,
-            'bg-gray-100': name !== result.impostorName
-          }"
-        >
-          <span class="font-medium">
-            {{ name }}
-            <v-chip
-              v-if="name === result.impostorName"
-              color="error"
-              size="x-small"
-              label
-              class="ml-2"
-            >
-              IMPOSTOR
-            </v-chip>
-          </span>
-          <span class="font-bold text-lg">
-            {{ count }} vote{{ count !== 1 ? 's' : '' }}
-          </span>
-        </div>
-      </div>
-    </v-card>
+    <!-- Note: Vote Results moved to VoteRevealAnimation component (Feature: 002-game-enhancements, US3) -->
+    <!-- Old static vote results removed - replaced with animated reveal -->
 
     <!-- Action Buttons -->
     <div class="space-y-3">

@@ -2,12 +2,13 @@
 
 import json
 import asyncio
+import time
 from fastapi import FastAPI, WebSocket, WebSocketDisconnect, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
 
 import game as game_module
-from models import GamePhase
+from models import GamePhase, GameSettings, ClueTimer
 
 
 app = FastAPI(title="Impostor Who?", version="1.0.0")
@@ -143,6 +144,15 @@ async def websocket_endpoint(websocket: WebSocket, game_code: str, player_name: 
         "is_reconnecting": is_reconnecting,
         "players": [{"name": p.name, "is_host": p.is_host, "is_connected": p.is_connected} for p in game.players],
         "phase": game.phase.value,
+        # T018: Include settings in game_state sync for reconnection support
+        "settings": {
+            "category": game.settings.category if game.settings else "Food",
+            "customWords": game.settings.custom_words if game.settings else None,
+            "clueRounds": game.settings.clue_rounds if game.settings else 1,
+            "clueTimer": game.settings.clue_timer if game.settings else "Off",
+            "voteTimer": game.settings.vote_timer if game.settings else "60s",
+            "scoringEnabled": game.settings.scoring_enabled if game.settings else False
+        }
     }
 
     # Add game state for reconnection
@@ -151,7 +161,18 @@ async def websocket_endpoint(websocket: WebSocket, game_code: str, player_name: 
         connected_payload["is_impostor"] = player.is_impostor
         connected_payload["turn_order"] = game.turn_order
         connected_payload["current_turn_index"] = game.current_turn_index
-        connected_payload["clues"] = [{"player_name": c.player_name, "text": c.text} for c in game.clues]
+        connected_payload["current_round"] = game.current_round
+        connected_payload["total_rounds"] = game.total_rounds
+        # T093: Include round_number with clues (Feature: 002-game-enhancements, US4)
+        connected_payload["clues"] = [{"player_name": c.player_name, "text": c.text, "round_number": c.round_number} for c in game.clues]
+
+        # T071: Add timer state for reconnection (Feature: 002-game-enhancements, US2)
+        if game.clue_timer:
+            connected_payload["timer"] = {
+                "duration": game.clue_timer.duration,
+                "remaining": game.clue_timer.get_remaining_time(),
+                "currentPlayer": game.clue_timer.current_player_name
+            }
 
         # Add helper clue if impostor and it's still potentially first turn
         if player.is_impostor and game.helper_clue and game.current_turn_index == 0:
@@ -217,6 +238,9 @@ async def handle_message(game_code: str, player_name: str, msg_type: str, payloa
     elif msg_type == "play_again":
         await handle_play_again(game_code, player_name)
 
+    elif msg_type == "update_settings":
+        await handle_update_settings(game_code, player_name, payload.get("settings", {}))
+
 
 async def handle_start_game(game_code: str, player_name: str):
     """Handle start game message."""
@@ -240,7 +264,10 @@ async def handle_start_game(game_code: str, player_name: str):
             "secret_word": None if p.is_impostor else game.secret_word,
             "is_impostor": p.is_impostor,
             "turn_order": game.turn_order,
-            "current_turn_index": game.current_turn_index
+            "current_turn_index": game.current_turn_index,
+            # Feature: 002-game-enhancements, US1 - Include round info
+            "current_round": game.current_round,
+            "total_rounds": game.total_rounds
         }
 
         # Add helper clue if impostor is first
@@ -254,16 +281,41 @@ async def handle_start_game(game_code: str, player_name: str):
     await broadcast(game_code, "clues_phase_started", {
         "phase": "clues",
         "current_turn_index": 0,
-        "current_player": game.turn_order[0] if game.turn_order else None
+        "current_player": game.turn_order[0] if game.turn_order else None,
+        "current_round": game.current_round,
+        "total_rounds": game.total_rounds
     })
+
+    # Start timer for first player's turn (T045-T047)
+    # Add small delay to ensure clients are ready
+    await asyncio.sleep(0.5)
+    if game.turn_order and game.phase == GamePhase.CLUES:
+        print(f"[DEBUG] Starting timer for first player: {game.turn_order[0]}")
+        await start_clue_timer_for_player(game_code, game.turn_order[0])
 
 
 async def handle_submit_clue(game_code: str, player_name: str, clue: str):
     """Handle clue submission."""
+    game = game_module.get_game(game_code)
+    old_round = game.current_round
+
+    # T050: Stop timer if active for this player
+    timer_was_active = (game.clue_timer and game.clue_timer.current_player_name == player_name)
+
     success, error = game_module.submit_clue(game_code, player_name, clue)
     if not success:
         await send_error(game_code, player_name, "CLUE_FAILED", error)
         return
+
+    # T050, T051: Clear timer and broadcast timer_stopped
+    if timer_was_active:
+        game = game_module.get_game(game_code)
+        game.clue_timer = None
+        await broadcast(game_code, "timer_stopped", {
+            "playerId": player_name,
+            "playerName": player_name,
+            "clue": clue
+        })
 
     game = game_module.get_game(game_code)
     next_player = game.get_current_turn_player()
@@ -272,16 +324,182 @@ async def handle_submit_clue(game_code: str, player_name: str, clue: str):
         "player_name": player_name,
         "clue": clue,
         "current_turn_index": game.current_turn_index,
-        "current_player": next_player
+        "current_player": next_player,
+        "current_round": game.current_round,
+        "total_rounds": game.total_rounds
     })
 
+    # Check if new round started (Feature: 002-game-enhancements, US1)
+    if game.current_round > old_round:
+        await broadcast(game_code, "round_started", {
+            "current_round": game.current_round,
+            "total_rounds": game.total_rounds,
+            "current_turn_index": 0,
+            "current_player": game.turn_order[0] if game.turn_order else None
+        })
+        # Start timer for first player of new round
+        if game.turn_order and game.phase == GamePhase.CLUES:
+            print(f"[DEBUG] New round {game.current_round} - starting timer for {game.turn_order[0]}")
+            await start_clue_timer_for_player(game_code, game.turn_order[0])
+    elif next_player and game.phase == GamePhase.CLUES:
+        # Not a new round, just next player - start timer for next player
+        print(f"[DEBUG] Next turn - starting timer for {next_player}")
+        await start_clue_timer_for_player(game_code, next_player)
+
     # Check if voting phase started
+    if game.phase == GamePhase.VOTING:
+        # T093: Include round_number with clues for voting phase (Feature: 002-game-enhancements, US4)
+        await broadcast(game_code, "voting_started", {
+            "phase": "voting",
+            "clues": [{"player_name": c.player_name, "text": c.text, "round_number": c.round_number} for c in game.clues],
+            "voting_timeout_seconds": 60,
+            "total_rounds": game.total_rounds
+        })
+
+        # T077: Start vote timer if vote_timer is not "Unlimited" (Feature: 002-game-enhancements, US3)
+        if game.settings and game.settings.vote_timer != "Unlimited":
+            vote_duration = int(game.settings.vote_timer.replace("s", ""))
+            await broadcast(game_code, "vote_timer_start", {
+                "duration": vote_duration
+            })
+            # Note: Vote timer doesn't auto-end voting, just shows countdown
+            # Host can still manually end voting
+
+
+async def timer_tick_loop(game_code: str):
+    """
+    T043, T047, T048: Background task to send timer tick events every 1 second.
+
+    Runs while game.clue_timer exists. Broadcasts timer_tick events with remaining time.
+    Auto-stops when timer expires or is cancelled.
+    """
+    try:
+        while True:
+            game = game_module.get_game(game_code)
+            if not game or not game.clue_timer:
+                break
+
+            remaining = game.clue_timer.get_remaining_time()
+
+            # T048: Broadcast timer_tick event
+            await broadcast(game_code, "timer_tick", {
+                "remaining": remaining
+            })
+
+            if remaining <= 0:
+                # Timer expired
+                await handle_timer_expiration(game_code)
+                break
+
+            await asyncio.sleep(1)
+    except Exception as e:
+        print(f"[ERROR] Timer tick loop error for game {game_code}: {e}")
+
+
+async def start_clue_timer_for_player(game_code: str, player_name: str):
+    """
+    T045, T046, T047: Create and start timer for player's turn (if enabled in settings).
+
+    Creates ClueTimer, broadcasts timer_start event, launches timer_tick_loop.
+    """
+    game = game_module.get_game(game_code)
+    if not game or not game.settings:
+        print(f"[DEBUG] Cannot start timer - game or settings not found")
+        return
+
+    # Only create timer in CLUES phase
+    if game.phase != GamePhase.CLUES:
+        print(f"[DEBUG] Cannot start timer - not in CLUES phase (current: {game.phase})")
+        return
+
+    # Only create timer if clue_timer setting is not "Off"
+    if game.settings.clue_timer == "Off":
+        print(f"[DEBUG] Timer disabled (setting is 'Off')")
+        return
+
+    # Parse duration from setting (e.g., "15s" -> 15)
+    try:
+        duration = int(game.settings.clue_timer.replace("s", ""))
+    except:
+        print(f"[ERROR] Invalid clue_timer value: {game.settings.clue_timer}")
+        return
+
+    # T045: Create ClueTimer
+    game.clue_timer = ClueTimer(
+        duration=duration,
+        started_at=time.time(),
+        current_player_name=player_name
+    )
+
+    print(f"[DEBUG] Timer started for {player_name}: {duration}s")
+
+    # T046: Broadcast timer_start event
+    await broadcast(game_code, "timer_start", {
+        "duration": duration,
+        "currentPlayerId": player_name,
+        "currentPlayerName": player_name
+    })
+
+    # T047: Launch timer_tick_loop background task
+    asyncio.create_task(timer_tick_loop(game_code))
+
+
+async def handle_timer_expiration(game_code: str):
+    """
+    T044, T049: Handle timer expiration - auto-skip player with "..." clue.
+
+    Called when timer reaches 0. Records "..." as clue and advances to next player.
+    """
+    game = game_module.get_game(game_code)
+    if not game or not game.clue_timer:
+        return
+
+    player_name = game.clue_timer.current_player_name
+    print(f"[DEBUG] Timer expired for {player_name} in game {game_code}")
+
+    # Auto-skip: submit "..." as clue
+    success, error = game_module.submit_clue(game_code, player_name, "...")
+    if not success:
+        print(f"[ERROR] Failed to auto-submit clue for {player_name}: {error}")
+
+    # Clear timer
+    game.clue_timer = None
+
+    # Get next player
+    game = game_module.get_game(game_code)
+    next_player = game.get_current_turn_player()
+
+    # T049: Broadcast timer_expired event
+    await broadcast(game_code, "timer_expired", {
+        "playerId": player_name,
+        "playerName": player_name,
+        "nextPlayerId": next_player,
+        "nextPlayerName": next_player,
+        "current_round": game.current_round,
+        "total_rounds": game.total_rounds
+    })
+
+    # Broadcast the auto-submitted "..." clue
+    await broadcast(game_code, "clue_submitted", {
+        "player_name": player_name,
+        "clue": "...",
+        "current_turn_index": game.current_turn_index,
+        "current_player": next_player,
+        "current_round": game.current_round,
+        "total_rounds": game.total_rounds,
+        "auto_skipped": True
+    })
+
+    # Check if voting started after auto-skip
     if game.phase == GamePhase.VOTING:
         await broadcast(game_code, "voting_started", {
             "phase": "voting",
             "clues": [{"player_name": c.player_name, "text": c.text} for c in game.clues],
             "voting_timeout_seconds": 60
         })
+    elif next_player and game.phase == GamePhase.CLUES:
+        # Still in clues phase - start timer for next player
+        await start_clue_timer_for_player(game_code, next_player)
 
 
 async def handle_cast_vote(game_code: str, player_name: str, target_name: str):
@@ -294,6 +512,15 @@ async def handle_cast_vote(game_code: str, player_name: str, target_name: str):
     game = game_module.get_game(game_code)
     connected_count = game_module.get_connected_player_count(game_code)
 
+    # T073, T074: Broadcast vote progress with who has voted (Feature: 002-game-enhancements, US3)
+    voters = list(game.votes.keys())  # Who has voted (not who they voted for)
+    await broadcast(game_code, "vote_progress", {
+        "votedCount": len(game.votes),
+        "totalCount": connected_count,
+        "voters": voters  # List of player names who have voted
+    })
+
+    # Keep old event for backward compatibility
     await broadcast(game_code, "vote_received", {
         "votes_cast": len(game.votes),
         "votes_needed": connected_count
@@ -316,7 +543,35 @@ async def handle_end_voting(game_code: str, player_name: str):
 
 async def broadcast_reveal(game_code: str):
     """Broadcast game reveal results."""
+    game = game_module.get_game(game_code)
     result = game_module.calculate_winner(game_code)
+
+    # T075, T076: Calculate and broadcast detailed vote results (Feature: 002-game-enhancements, US3)
+    vote_counts = {}
+    for player in game.players:
+        vote_counts[player.name] = 0
+
+    for target in game.votes.values():
+        if target in vote_counts:
+            vote_counts[target] += 1
+
+    # Find eliminated player (most votes, ties favor impostor survival)
+    max_votes = max(vote_counts.values()) if vote_counts else 0
+    players_with_max = [name for name, count in vote_counts.items() if count == max_votes]
+
+    eliminated_player = None
+    if len(players_with_max) == 1:
+        eliminated_player = players_with_max[0]
+    # If tie, impostor survives (no elimination)
+
+    # T076: Broadcast vote_reveal with detailed results
+    await broadcast(game_code, "vote_reveal", {
+        "voteResults": vote_counts,
+        "impostorName": game.impostor_name,
+        "eliminatedPlayer": eliminated_player
+    })
+
+    # Original reveal broadcast
     await broadcast(game_code, "game_revealed", {
         "phase": "reveal",
         **result
@@ -334,6 +589,108 @@ async def handle_play_again(game_code: str, player_name: str):
     await broadcast(game_code, "game_reset", {
         "phase": "lobby",
         "players": [{"name": p.name, "is_host": p.is_host, "is_connected": p.is_connected} for p in game.players]
+    })
+
+
+async def handle_update_settings(game_code: str, player_name: str, settings_data: dict):
+    """
+    Handle update settings message (Feature: 002-game-enhancements, US1).
+
+    Tasks: T013-T018
+    - T013: Process settings updates from host
+    - T014: Validate host-only
+    - T015: Validate enums (category, clue_timer, vote_timer)
+    - T016: Validate custom words (min 10 if category=="Custom")
+    - T017: Broadcast settings_updated to all players
+    - T018: Settings included in game_state sync (handled in connected payload)
+    """
+    print(f"\n[DEBUG] ========== UPDATE SETTINGS REQUEST ==========")
+    print(f"[DEBUG] Game Code: {game_code}")
+    print(f"[DEBUG] Player: {player_name}")
+    print(f"[DEBUG] Settings Data Received: {settings_data}")
+
+    game = game_module.get_game(game_code)
+    if not game:
+        print(f"[DEBUG] ERROR: Game not found!")
+        return
+
+    player = game.get_player(player_name)
+
+    # T014: Host-only validation
+    if not player or not player.is_host:
+        await send_error(game_code, player_name, "UNAUTHORIZED", "Only the host can update game settings")
+        return
+
+    # T037: Prevent settings changes during active game
+    if game.phase != GamePhase.LOBBY:
+        await send_error(game_code, player_name, "GAME_NOT_IN_LOBBY", "Cannot change settings during an active game")
+        return
+
+    # T015: Validate enum values
+    valid_categories = ["Food", "Animals", "Movies", "Objects", "Sports", "Custom"]
+    valid_clue_timers = ["Off", "10s", "15s", "30s"]
+    valid_vote_timers = ["30s", "60s", "90s", "Unlimited"]
+
+    category = settings_data.get("category", "Food")
+    clue_timer = settings_data.get("clueTimer", "Off")
+    vote_timer = settings_data.get("voteTimer", "60s")
+
+    if category not in valid_categories:
+        await send_error(game_code, player_name, "INVALID_SETTINGS", f"Invalid category: '{category}'. Must be one of: {', '.join(valid_categories)}")
+        return
+
+    if clue_timer not in valid_clue_timers:
+        await send_error(game_code, player_name, "INVALID_SETTINGS", f"Invalid clue timer: '{clue_timer}'. Must be one of: {', '.join(valid_clue_timers)}")
+        return
+
+    if vote_timer not in valid_vote_timers:
+        await send_error(game_code, player_name, "INVALID_SETTINGS", f"Invalid vote timer: '{vote_timer}'. Must be one of: {', '.join(valid_vote_timers)}")
+        return
+
+    # T016: Validate custom words if category is Custom
+    custom_words = settings_data.get("customWords")
+    if category == "Custom":
+        if not custom_words or not isinstance(custom_words, list) or len(custom_words) < 10:
+            await send_error(game_code, player_name, "INVALID_SETTINGS", "Custom word list must contain at least 10 words")
+            return
+
+    # Update game settings
+    game.settings = GameSettings(
+        category=category,
+        custom_words=custom_words if category == "Custom" else None,
+        clue_rounds=settings_data.get("clueRounds", 1),
+        clue_timer=clue_timer,
+        vote_timer=vote_timer,
+        scoring_enabled=settings_data.get("scoringEnabled", False)
+    )
+
+    # Sync total_rounds with settings.clue_rounds
+    game.total_rounds = game.settings.clue_rounds
+
+    print(f"[DEBUG] Settings updated for game {game_code}:")
+    print(f"  Category: {game.settings.category}")
+    print(f"  Clue Rounds: {game.settings.clue_rounds}")
+    print(f"  Total Rounds: {game.total_rounds}")
+    print(f"  Clue Timer: {game.settings.clue_timer}")
+    print(f"  Scoring: {game.settings.scoring_enabled}")
+
+    # Persist to database
+    import database as db
+    db.save_game(game)
+    print(f"[DEBUG] Settings saved to database")
+
+    # T017: Broadcast settings_updated to all players
+    await broadcast(game_code, "settings_updated", {
+        "settings": {
+            "category": game.settings.category,
+            "customWords": game.settings.custom_words,
+            "clueRounds": game.settings.clue_rounds,
+            "clueTimer": game.settings.clue_timer,
+            "voteTimer": game.settings.vote_timer,
+            "scoringEnabled": game.settings.scoring_enabled
+        },
+        "updatedBy": player_name,
+        "updatedByName": player_name
     })
 
 
@@ -499,6 +856,14 @@ async def cleanup_disconnected_players():
 @app.on_event("startup")
 async def startup_event():
     """Start background tasks on server startup."""
+    import database as db
+
+    # Initialize database schema (creates tables if they don't exist)
+    db.init_db()
+
+    # T012: Run database migration for game enhancements (Feature: 002)
+    db.migrate_database()
+
     global cleanup_task
     cleanup_task = asyncio.create_task(cleanup_disconnected_players())
 
