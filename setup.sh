@@ -47,12 +47,13 @@ echo ""
 # Install Node.js and npm if not installed
 echo -e "${CYAN}[2/5] Checking Node.js and npm...${NC}"
 if ! command -v node &> /dev/null || ! command -v npm &> /dev/null; then
-    echo -e "${YELLOW}Node.js or npm not found. Installing Node.js 18 LTS...${NC}"
+    echo -e "${YELLOW}Node.js or npm not found. Installing Node.js 16 LTS...${NC}"
+    echo -e "${YELLOW}Note: Using Node.js 16 for CentOS 7 compatibility (glibc 2.17)${NC}"
     echo ""
 
-    # Add NodeSource repository for Node.js 18.x
+    # Add NodeSource repository for Node.js 16.x
     echo -e "${YELLOW}Adding NodeSource repository...${NC}"
-    curl -fsSL https://rpm.nodesource.com/setup_18.x | sudo bash -
+    curl -fsSL https://rpm.nodesource.com/setup_16.x | sudo bash -
 
     if [ $? -ne 0 ]; then
         echo -e "${RED}ERROR: Failed to add NodeSource repository${NC}"
