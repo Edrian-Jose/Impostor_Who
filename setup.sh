@@ -1,5 +1,5 @@
 #!/bin/bash
-# Impostor Who? Setup Script for CentOS 7
+# Impostor Who? Setup Script for Ubuntu 24.04 LTS
 # This script installs all dependencies and sets up the environment
 
 # Colors for output
@@ -13,23 +13,30 @@ NC='\033[0m' # No Color
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
 echo -e "${CYAN}================================================${NC}"
-echo -e "${CYAN}  Impostor Who? Setup for CentOS 7${NC}"
+echo -e "${CYAN}  Impostor Who? Setup for Ubuntu 24.04 LTS${NC}"
 echo -e "${CYAN}================================================${NC}"
 echo ""
 
-# Check if running on CentOS/RHEL
-if [ -f /etc/redhat-release ]; then
-    echo -e "${GREEN}Detected: $(cat /etc/redhat-release)${NC}"
+# Check if running on Ubuntu
+if [ -f /etc/lsb-release ]; then
+    source /etc/lsb-release
+    echo -e "${GREEN}Detected: $DISTRIB_DESCRIPTION${NC}"
 else
-    echo -e "${YELLOW}Warning: This script is designed for CentOS 7${NC}"
+    echo -e "${YELLOW}Warning: This script is designed for Ubuntu 24.04 LTS${NC}"
 fi
 echo ""
 
 # Check Python3
 echo -e "${CYAN}[1/5] Checking Python3...${NC}"
 if ! command -v python3 &> /dev/null; then
-    echo -e "${RED}ERROR: python3 not found. Please install Python 3.${NC}"
-    exit 1
+    echo -e "${YELLOW}Python3 not found. Installing Python3...${NC}"
+    sudo apt update
+    sudo apt install -y python3 python3-pip python3-venv
+
+    if [ $? -ne 0 ]; then
+        echo -e "${RED}ERROR: Failed to install Python3${NC}"
+        exit 1
+    fi
 fi
 
 PYTHON_VERSION=$(python3 --version 2>&1 | awk '{print $2}')
@@ -38,8 +45,14 @@ echo ""
 
 # Check pip3
 if ! command -v pip3 &> /dev/null; then
-    echo -e "${RED}ERROR: pip3 not found. Please install pip3.${NC}"
-    exit 1
+    echo -e "${YELLOW}pip3 not found. Installing pip3...${NC}"
+    sudo apt update
+    sudo apt install -y python3-pip
+
+    if [ $? -ne 0 ]; then
+        echo -e "${RED}ERROR: Failed to install pip3${NC}"
+        exit 1
+    fi
 fi
 echo -e "${GREEN}✓ pip3 found${NC}"
 echo ""
@@ -47,13 +60,12 @@ echo ""
 # Install Node.js and npm if not installed
 echo -e "${CYAN}[2/5] Checking Node.js and npm...${NC}"
 if ! command -v node &> /dev/null || ! command -v npm &> /dev/null; then
-    echo -e "${YELLOW}Node.js or npm not found. Installing Node.js 16 LTS...${NC}"
-    echo -e "${YELLOW}Note: Using Node.js 16 for CentOS 7 compatibility (glibc 2.17)${NC}"
+    echo -e "${YELLOW}Node.js or npm not found. Installing Node.js 18 LTS...${NC}"
     echo ""
 
-    # Add NodeSource repository for Node.js 16.x
+    # Add NodeSource repository for Node.js 18.x
     echo -e "${YELLOW}Adding NodeSource repository...${NC}"
-    curl -fsSL https://rpm.nodesource.com/setup_16.x | sudo bash -
+    curl -fsSL https://deb.nodesource.com/setup_18.x | sudo -E bash -
 
     if [ $? -ne 0 ]; then
         echo -e "${RED}ERROR: Failed to add NodeSource repository${NC}"
@@ -62,7 +74,7 @@ if ! command -v node &> /dev/null || ! command -v npm &> /dev/null; then
 
     # Install Node.js
     echo -e "${YELLOW}Installing Node.js...${NC}"
-    sudo yum install -y nodejs
+    sudo apt install -y nodejs
 
     if [ $? -ne 0 ]; then
         echo -e "${RED}ERROR: Failed to install Node.js${NC}"
